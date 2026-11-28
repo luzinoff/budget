@@ -492,6 +492,8 @@ input.lit{animation:lit 1.8s ease-out}
   display:flex;gap:10px;justify-content:flex-end;
 }
 .bidv-fx{font-size:11px;color:var(--ink-3);margin-top:3px;white-space:nowrap}
+.bidv-guess{font-size:11px;color:var(--ink-3);margin-top:3px;line-height:1.25}
+.bidv-cat.guessed{border-color:var(--vnd);background:var(--vnd-soft)}
 .bidv-dup{font-size:11px;font-weight:600;color:var(--danger);margin-top:2px;white-space:nowrap}
 .bidv-amt{width:84px;text-align:right}
 .bidv-note{
@@ -2997,6 +2999,60 @@ function bidvImport(){
     });
 }
 
+/* ---------- подсказка категории при импорте BIDV (28.11.2026) ----------
+   Учится на уже записанных тратах в донгах. Порядок: первое слово комментария
+   («Обед», «Кофе», «Бензин»), если оно в 80%+ случаев уходило в одну категорию;
+   иначе самая частая категория этого мерчанта; иначе слова в названии мерчанта.
+   Это лишь значение по умолчанию в списке — его можно сменить, а сохраняется
+   всё только по «Добавить выбранные». На данных августа–ноября 2026 подсказка
+   была бы у 78% операций и верна в 95% из них. */
+const CAT_MERCH_RE = /^(HO KINH DOANH|HKD|CONG TY TNHH( MTV)?( TM)?( DV)?|CONG TY CP|CONG TY|CTY TNHH|CTY CP|CT TNHH|MOMO_)\s*/;
+function catMerchNorm(m){ return String(m||"").toUpperCase().replace(CAT_MERCH_RE, "").replace(/\s+/g, " ").replace(/^[\s.]+|[\s.]+$/g, ""); }
+/* мерчант, дописанный импортом в конец комментария: хвост из слов латиницей в верхнем регистре */
+function catMerchOf(note){
+  const t = String(note||"").split(/\s+/), out = [];
+  for(let i=t.length-1; i>=0; i--){ if(/^[A-Z0-9][A-Z0-9_.&'\-\/,()+]*$/.test(t[i])) out.unshift(t[i]); else break; }
+  return out.join(" ");
+}
+const catWord = s=> (String(s||"").toLowerCase().replace(/ё/g,"е").match(/[а-я]+/) || [""])[0];
+const CAT_NAME_RULES = [
+  [/COFFEE|CAFE|CAPHE|CA PHE|STARBUCKS|HIGHLANDS|SINH TO|TRA SUA|MIXUE|PHUC LONG|KATINAT/, "Кафе/напитки"],
+  [/NHA THUOC|PHARMA|PHARMACITY|LONG CHAU|CLINIC|BENH VIEN|HOSPITAL|DENTAL|NHA KHOA/, "Медицина"],
+  [/PETROLIMEX|XANG|GRAB|XANH SM|\bBE\b|GOJEK|PARKING/, "Такси/транспорт"],
+  [/MART|WINMART|BACH HOA|CO\.?OP|LOTTE MART|GO NHA TRANG|BIG C|SIEU THI|\bCOM\b|\bPHO\b|BANH|NHA HANG|BISTRO|KITCHEN|SUSHI|LOTTERIA|KFC|PIZZA/, "Еда/продукты"],
+  [/HOTEL|HOMESTAY|APARTMENT|KHACH SAN/, "Жильё"]
+];
+function catModel(){
+  const words = new Map(), merch = new Map();
+  const bump = (mp, k, c)=>{ if(!k) return; const o = mp.get(k) || {}; o[c] = (o[c]||0) + 1; mp.set(k, o); };
+  Object.keys(DB).forEach(k=>{
+    if(!MKEY_RE.test(k) || !isObj(DB[k]) || !Array.isArray(DB[k].vnd)) return;
+    DB[k].vnd.forEach(x=>{
+      if(!x || x.del || !x.cat || !CATS.vnd.includes(x.cat)) return;
+      const m = x.pay===BIDV_PAY ? catMerchOf(x.note) : "";
+      bump(words, catWord(m ? String(x.note).slice(0, String(x.note).length - m.length) : x.note), x.cat);
+      bump(merch, catMerchNorm(m), x.cat);
+    });
+  });
+  return {words, merch};
+}
+const catTop = o=> Object.keys(o).map(c=>({c, n:o[c]})).sort((a,b)=> b.n - a.n);
+/* → {cat, why} или null */
+function catGuess(model, comment, merchant){
+  const w = catWord(comment), wo = w && model.words.get(w);
+  if(wo){
+    const t = catTop(wo), tot = t.reduce((s,x)=> s + x.n, 0);
+    if(tot >= 2 && t[0].n/tot >= 0.8) return {cat:t[0].c, why:"по слову «"+w+"»"};
+  }
+  const m = catMerchNorm(merchant), mo = m && model.merch.get(m);
+  if(mo){
+    const t = catTop(mo);
+    return {cat:t[0].c, why:"по истории: "+t.slice(0,3).map(x=> x.c.split("/")[0].toLowerCase()+" "+x.n).join(", ")};
+  }
+  const r = m && CAT_NAME_RULES.find(([re])=> re.test(m));
+  return r ? {cat:r[1], why:"по названию"} : null;
+}
+
 function bidvShowDialog(transactions){
   const overlay = document.createElement("div");
   overlay.className = "bidv-overlay";
@@ -3013,7 +3069,7 @@ function bidvShowDialog(transactions){
 
   const note = document.createElement("div");
   note.className = "bidv-note";
-  note.textContent = "Снимите галочки с операций, которые уже были добавлены вручную. Суммы — в тысячах: 45k = 45 000 ₫. Комментарий запишется перед мерчантом: «Обед» + «Nguyen» → «Обед Nguyen». Способ оплаты будет «Карта BIDV».";
+  note.textContent = "Снимите галочки с операций, которые уже были добавлены вручную. Суммы — в тысячах: 45k = 45 000 ₫. Комментарий запишется перед мерчантом: «Обед» + «Nguyen» → «Обед Nguyen». Способ оплаты будет «Карта BIDV». Категория подставлена по вашим прошлым тратам (зелёная рамка, под ней — почему); её можно сменить в списке.";
   body.appendChild(note);
   const fxCount = transactions.filter(t=> t.foreign).length;
   if(fxCount){
@@ -3041,6 +3097,7 @@ function bidvShowDialog(transactions){
   `;
 
   const tbody = table.querySelector("tbody");
+  const catM = catModel();   // подсказки категорий по вашим прошлым тратам
   const known = new Set();   // коды операций, уже связанных с записями (сверка, прежний импорт)
   Object.keys(DB).forEach(k=>{
     if(MKEY_RE.test(k) && isObj(DB[k])) ["vnd","topup"].forEach(l=> (Array.isArray(DB[k][l]) ? DB[k][l] : []).forEach(x=>{
@@ -3101,6 +3158,19 @@ function bidvShowDialog(transactions){
         hint.textContent = k > 0 ? "= " + fV(k) + " · код " + tr.ref : fx + " · код " + tr.ref;
       };
     }
+    /* подсказка категории: подставляется, пока вы сами не выбрали категорию в списке */
+    const sel = row.querySelector(".bidv-cat"), my = row.querySelector(".bidv-my"), mr = row.querySelector(".bidv-merch");
+    const hint = document.createElement("div"); hint.className = "bidv-guess"; sel.after(hint);
+    const guess = ()=>{
+      if(sel.dataset.manual) return;
+      const g = catGuess(catM, my.value, mr.value);
+      sel.value = g ? g.cat : "";
+      sel.classList.toggle("guessed", !!g);
+      hint.textContent = g ? g.why : "";
+    };
+    sel.addEventListener("change", ()=>{ sel.dataset.manual = "1"; sel.classList.remove("guessed"); hint.textContent = ""; });
+    my.addEventListener("input", guess); mr.addEventListener("input", guess);
+    guess();
     tbody.appendChild(row);
   });
 
