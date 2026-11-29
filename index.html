@@ -1900,7 +1900,16 @@ function cashRows(){ return walletRows("cash"); }
 /* остаток на конец месяца — для разбора ИИ и выжимки */
 function walletEnd(k, d){ const r = walletRows(k, d, new Date(d.y, d.m+1, 0).getDate()); return r.length ? r[r.length-1].bal : 0; }
 
+/* Итог «Капитала» для Дневника (тот же сайт, общий localStorage): активы без ипотеки.
+   Пишем при каждой отрисовке, Дневник показывает сумму в портфеле героя. */
+function capSnapSave(){
+  try{
+    const c = capSummary();
+    localStorage.setItem("luz.cap", JSON.stringify({tot: Math.round(c.tot), debt: Math.round(c.debt||0), unknown: c.unknown, ts: Date.now()}));
+  }catch(e){}
+}
 function render(){
+  capSnapSave();
   const m = mon();
   const ys = document.getElementById("ySel");
   if(!Array.from(ys.options).some(o=>+o.value===Y)){   // год за пределами списка — добавляем
@@ -4974,6 +4983,7 @@ let capBusy = false;
 function renderCap(){
   const sec = capEl("s-cap");
   if(!sec || sec.hidden) return;
+  capSnapSave();
   const ctx = capSummary();
   const {items, assets, morts, goals, vals, by, tot, unknown, cushion, debt} = ctx;
   const byVal = (x,y)=> (vals.get(y.id)||0) - (vals.get(x.id)||0);
@@ -6200,6 +6210,7 @@ function capAiMigrate(){
 
   Object.keys(FORMS).forEach(k=>{ buildForm(k); wireAdd(k); wireMic(k); });
   render();
+  if(location.hash==="#cap") tab = "cap";   // из Дневника: портфель героя открывает «Капитал»
   setTab(tab);   // после render(), иначе он пересоберёт ленту дней и сбросит прокрутку
   syncUI();
 
