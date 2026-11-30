@@ -2940,9 +2940,26 @@ function ghDir(dir){
         .filter(x=> x && x.type==="blob" && typeof x.path==="string" && x.path.startsWith(pre) && x.path.indexOf("/", pre.length) < 0)
         .map(x=>({
           name: x.path.slice(pre.length),
+          sha: x.sha,
           download_url: "https://raw.githubusercontent.com/"+GH_REPO+"/main/"+x.path.split("/").map(encodeURIComponent).join("/")
         }));
     });
+}
+
+/* Содержимое одного файла из ghDir. Сначала raw.githubusercontent.com, а если он
+   не ответил или вернул не JSON — тот же файл через api.github.com по sha из
+   дерева: у части вьетнамских провайдеров raw-адрес режется, и импорт падал
+   с «Не удалось разобрать новые операции», хотя список файлов приходил (30.11.2026). */
+function ghFile(f){
+  const viaApi = ()=> fetch("https://api.github.com/repos/"+GH_REPO+"/git/blobs/"+f.sha,
+      {headers:{Accept:"application/vnd.github.raw+json"}})
+    .then(r=>{ if(!r.ok) throw new Error("blob "+r.status); return r.json(); });
+  const ctl = typeof AbortController==="function" ? new AbortController() : null;
+  const timer = ctl ? setTimeout(()=> ctl.abort(), 8000) : 0;
+  return fetch(f.download_url, ctl ? {signal: ctl.signal} : undefined)
+    .then(r=>{ if(!r.ok) throw new Error("raw "+r.status); return r.json(); })
+    .catch(()=> f.sha ? viaApi() : Promise.reject(new Error("no sha")))
+    .finally(()=> clearTimeout(timer));
 }
 
 function bidvImport(){
@@ -2976,8 +2993,7 @@ function bidvImport(){
 
       // Загружаем содержимое всех новых файлов
       return Promise.all(newFiles.map(f=>
-        fetch(f.download_url)
-          .then(r=> r.json())
+        ghFile(f)
           .then(data=> ({file: f.name, data}))
           .catch(()=> null)
       ));
@@ -4020,7 +4036,7 @@ function p2pImport(){
       const fresh = files.filter(f=> f.name && f.name.endsWith(".json") && f.download_url && !done.has(f.name));
       if(!fresh.length){ toast("Нет новых ордеров Bybit"); return null; }
       return Promise.all(fresh.map(f=>
-        fetch(f.download_url).then(r=> r.json()).then(data=> ({file:f.name, data})).catch(()=> null)
+        ghFile(f).then(data=> ({file:f.name, data})).catch(()=> null)
       ));
     })
     .then(results=>{
@@ -6235,7 +6251,11 @@ function capAiMigrate(){
 
   Object.keys(FORMS).forEach(k=>{ buildForm(k); wireAdd(k); wireMic(k); });
   render();
-  if(location.hash==="#cap") tab = "cap";   // из Дневника: портфель героя открывает «Капитал»
+  if(location.hash==="#cap"){   // из Дневника: портфель героя открывает «Капитал»
+    tab = "cap";
+    // метку из адреса убираем, иначе приложение и дальше открывалось бы на «Капитале» (30.11.2026)
+    try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){}
+  }
   setTab(tab);   // после render(), иначе он пересоберёт ленту дней и сбросит прокрутку
   syncUI();
 
