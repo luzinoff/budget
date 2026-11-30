@@ -584,6 +584,13 @@ input[type="date"],input[type="month"]{
 .hcap svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .hcap:hover{background:var(--line-2);color:var(--ink)}
 .hcap[aria-pressed="true"]{background:var(--cap-soft);color:var(--cap)}
+/* «!» на иконке «Капитала»: вклад заканчивается в ближайшие 14 дней или срок уже прошёл */
+.hcap{position:relative}
+.hcap.alert::after{
+  content:"!";position:absolute;top:1px;right:1px;min-width:15px;height:15px;border-radius:8px;
+  background:var(--danger);color:#fff;font:700 11px/15px system-ui,sans-serif;text-align:center;
+  box-shadow:0 0 0 2px var(--bg);
+}
 body[data-tab="cap"] .mnav{display:none}
 .cap-hero{padding:16px 14px 4px}
 .cap-hero .lab{font-size:13px;font-weight:600;color:var(--ink-3)}
@@ -1907,6 +1914,22 @@ function capSnapSave(){
     const c = capSummary();
     localStorage.setItem("luz.cap", JSON.stringify({tot: Math.round(c.tot), debt: Math.round(c.debt||0), unknown: c.unknown, ts: Date.now()}));
   }catch(e){}
+  capAlertUpdate();
+}
+/* Значок «!» на иконке «Капитала» в шапке: вклад заканчивается в ближайшие 14 дней
+   (тот же порог, что в советах capTips) или его срок уже прошёл. */
+function capAlertUpdate(){
+  const b = document.getElementById("cap-btn");
+  if(!b) return;
+  let soon = [];
+  try{
+    soon = capCtx().items.filter(a=> a.kind==="deposit" && a.end && capDays(a.end)<=14)
+      .map(a=>{ const d = capDays(a.end);
+        return "«"+capLabel(a)+"» "+(d<0 ? "— срок прошёл "+capDate(a.end) : d ? "— через "+d+" "+capPlural(d,"день","дня","дней") : "— сегодня"); });
+  }catch(e){}
+  b.classList.toggle("alert", soon.length>0);
+  b.title = soon.length ? "Заканчивается вклад: "+soon.join("; ") : "Капитал: накопления, цели, риск-профиль";
+  b.setAttribute("aria-label", soon.length ? "Капитал — заканчивается вклад" : "Капитал");
 }
 function render(){
   capSnapSave();
