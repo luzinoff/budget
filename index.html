@@ -5024,7 +5024,9 @@ function renderCap(){
 
   // ---- вклады и счета
   const dep = capEl("cap-dep"); dep.innerHTML = "";
-  const da = assets.filter(a=> a.kind!=="crypto").sort(byVal);
+  // вклады — по дате окончания (ближайший сверху), счета без срока — после, по сумме
+  const byEnd = (a,b)=> (a.end ? 0 : 1) - (b.end ? 0 : 1) || (a.end && b.end ? (a.end < b.end ? -1 : a.end > b.end ? 1 : 0) : 0) || byVal(a,b);
+  const da = assets.filter(a=> a.kind!=="crypto").sort(byEnd);
   if(!da.length) dep.appendChild(aiEl("div","empty","Вкладов и счетов пока нет."));
   da.forEach(a=>{
     const v = vals.get(a.id), bits = [];
