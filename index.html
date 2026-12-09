@@ -494,6 +494,7 @@ input.lit{animation:lit 1.8s ease-out}
 .bidv-fx{font-size:11px;color:var(--ink-3);margin-top:3px;white-space:nowrap}
 .bidv-guess{font-size:11px;color:var(--ink-3);margin-top:3px;line-height:1.25}
 .bidv-cat.guessed{border-color:var(--vnd);background:var(--vnd-soft)}
+.bidv-time{color:var(--ink-3);white-space:nowrap}
 .bidv-dup{font-size:11px;font-weight:600;color:var(--danger);margin-top:2px;white-space:nowrap}
 .bidv-amt{width:84px;text-align:right}
 .bidv-note{
@@ -3022,7 +3023,8 @@ function bidvImport(){
           foreign,
           recipient: d.recipient_name || "",
           type: d.transaction_type || "",
-          opTs: parsed.opTs
+          opTs: parsed.opTs,
+          hasTime: /\d:\d/.test(String(d.transaction_at))   // время операции есть в письме (показываем в окне импорта)
         };
       }).filter(x=>x);
 
@@ -3134,7 +3136,7 @@ function bidvShowDialog(transactions){
     <thead>
       <tr>
         <th style="width:40px"><input type="checkbox" class="bidv-check-all" checked aria-label="Выбрать все"></th>
-        <th style="width:90px">Дата</th>
+        <th style="width:125px">Дата</th>
         <th style="width:80px">Сумма</th>
         <th>Мой комментарий</th>
         <th>Мерчант</th>
@@ -3161,10 +3163,13 @@ function bidvShowDialog(transactions){
     const row = document.createElement("tr");
     const monthName = MONTHS[tr.month];
     const dateStr = `${tr.day} ${monthName.slice(0,3).toLowerCase()} ${tr.year}`;
+    /* время операции по Вьетнаму (opTs — UTC), рядом с датой (просьба владельца 09.12.2026) */
+    const tm = tr.hasTime && tr.opTs ? new Date(tr.opTs + 7*3600e3) : null;
+    const timeStr = tm ? String(tm.getUTCHours()).padStart(2,"0") + ":" + String(tm.getUTCMinutes()).padStart(2,"0") : "";
 
     row.innerHTML = `
       <td><input type="checkbox" class="bidv-row-check" data-idx="${i}" checked></td>
-      <td>${dateStr}</td>
+      <td>${dateStr}${timeStr ? ` <span class="bidv-time">${timeStr}</span>` : ""}</td>
       <td class="num">${tr.foreign
         ? `<input type="text" inputmode="decimal" class="bidv-in bidv-amt num" data-idx="${i}" placeholder="тыс. ₫"><div class="bidv-fx"></div>`
         : fV(tr.amount)}</td>
