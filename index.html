@@ -4490,6 +4490,7 @@ function dynMonths(){
   const n = dynN(), out = [];
   let count = n;
   if(n === "all"){
+    count = 1;   // без записей — один текущий месяц (иначе count = "all" → NaN и пустое окно)
     const keys = Object.keys(DB).filter(k=> /^\d{4}-\d{2}$/.test(k)).sort();
     if(keys.length){ const [fy,fm] = keys[0].split("-").map(Number); count = (Y-fy)*12 + (M-(fm-1)) + 1; }
     count = Math.max(1, Math.min(count, 120));
