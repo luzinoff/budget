@@ -3056,35 +3056,52 @@ function bidvImport(){
    Это лишь значение по умолчанию в списке — его можно сменить, а сохраняется
    всё только по «Добавить выбранные». На данных августа–ноября 2026 подсказка
    была бы у 78% операций и верна в 95% из них. */
-const CAT_MERCH_RE = /^(HO KINH DOANH|HKD|CONG TY TNHH( MTV)?( TM)?( DV)?|CONG TY CP|CONG TY|CTY TNHH|CTY CP|CT TNHH|MOMO_)\s*/;
-function catMerchNorm(m){ return String(m||"").toUpperCase().replace(CAT_MERCH_RE, "").replace(/\s+/g, " ").replace(/^[\s.]+|[\s.]+$/g, ""); }
+/* 24.12.2026: больше приставок (CONG TY CO PHAN, CT, CO PHAN, CN…_, «2 HKD»), сумма в валюте в начале,
+   «THUONG MAI VA DICH VU», хвосты _<номер>, JSC, JOINT STOCK COMPANY */
+const CAT_MERCH_RE = /^(\d+ )?(HO KINH DOANH|HKD|CONG TY TNHH( MTV)?( TM)?( DV)?|CONG TY CO PHAN|CONG TY CP|CONG TY|CTY TNHH|CTY CP|CT TNHH|CT|CO PHAN|CN\d*_|MOMO_)\s*/;
+function catMerchNorm(m){
+  let s = String(m||"").toUpperCase().replace(/^\d+([,.]\d+)? (USD|EUR|RUB|VND) /, "");
+  for(let i=0; i<3; i++) s = s.replace(CAT_MERCH_RE, "");
+  s = s.replace(/^(THUONG MAI|TM)( VA| &)? (DICH VU|DV) /, "").replace(/_\d{5,}$|\s+(JSC|JOINT STOCK COMPANY|CO\.?,? ?LTD)\.?$/, "");
+  return s.replace(/\s+/g, " ").replace(/^[\s.]+|[\s.]+$/g, "");
+}
 /* мерчант, дописанный импортом в конец комментария: хвост из слов латиницей в верхнем регистре */
 function catMerchOf(note){
-  const t = String(note||"").split(/\s+/), out = [];
+  const t = String(note||"").split(/\s+/).filter(Boolean), out = [];
+  while(t.length && /^[.,\-_]+$/.test(t[t.length-1])) t.pop();   // «SUSHI TAKE AWAY .»
   for(let i=t.length-1; i>=0; i--){ if(/^[A-Z0-9][A-Z0-9_.&'\-\/,()+]*$/.test(t[i])) out.unshift(t[i]); else break; }
+  if(out.length) return out.join(" ");
+  /* 24.12.2026: мерчант не капсом («GO Nha Trang», «DeepSeek») — хвост из слов латиницей без кириллицы */
+  for(let i=t.length-1; i>=0; i--){ if(/[A-Za-z]/.test(t[i]) && !/[А-Яа-яЁё]/.test(t[i])) out.unshift(t[i]); else break; }
   return out.join(" ");
 }
 const catWord = s=> (String(s||"").toLowerCase().replace(/ё/g,"е").match(/[а-я]+/) || [""])[0];
+/* 24.12.2026: основа слова (5 букв) — «пироженое» учится на «пирожное», «сладкий» на «сладкое» */
+const catStem = w=> w && w.length >= 5 ? w.slice(0, 5) : "";
 const CAT_NAME_RULES = [
-  [/COFFEE|CAFE|CAPHE|CA PHE|STARBUCKS|HIGHLANDS|SINH TO|TRA SUA|MIXUE|PHUC LONG|KATINAT/, "Кафе/напитки"],
-  [/NHA THUOC|PHARMA|PHARMACITY|LONG CHAU|CLINIC|BENH VIEN|HOSPITAL|DENTAL|NHA KHOA/, "Медицина"],
-  [/PETROLIMEX|XANG|GRAB|XANH SM|\bBE\b|GOJEK|PARKING/, "Такси/транспорт"],
+  [/COFFEE|CAFE|CAPHE|CA PHE|STARBUCKS|HIGHLANDS|SINH TO|TRA SUA|MIXUE|PHUC LONG|KATINAT|BAKERY|BANH NGOT|KEM\b/, "Кафе/напитки"],
+  [/NHA THUOC|PHARMA|PHARMACITY|LONG CHAU|CLINIC|BENH VIEN|HOSPITAL|DENTAL|NHA KHOA|DONG Y/, "Медицина"],
+  [/PETROLIMEX|XANG|GRAB|XANH SM|\bBE\b|GOJEK|PARKING|THUE XE/, "Такси/транспорт"],
+  [/MRDIY|MR DIY|MINISO|DAISO/, "Хозтовары"],
+  [/NETCUP|DEEPSEEK|FACEBOOK|GOOGLE|OPENAI|ANTHROPIC|VISA UPDATE|PHI /, "Прочее"],
   [/MART|WINMART|BACH HOA|CO\.?OP|LOTTE MART|GO NHA TRANG|BIG C|SIEU THI|\bCOM\b|\bPHO\b|BANH|NHA HANG|BISTRO|KITCHEN|SUSHI|LOTTERIA|KFC|PIZZA/, "Еда/продукты"],
   [/HOTEL|HOMESTAY|APARTMENT|KHACH SAN/, "Жильё"]
 ];
 function catModel(){
-  const words = new Map(), merch = new Map();
+  const words = new Map(), merch = new Map(), stems = new Map();
   const bump = (mp, k, c)=>{ if(!k) return; const o = mp.get(k) || {}; o[c] = (o[c]||0) + 1; mp.set(k, o); };
   Object.keys(DB).forEach(k=>{
     if(!MKEY_RE.test(k) || !isObj(DB[k]) || !Array.isArray(DB[k].vnd)) return;
     DB[k].vnd.forEach(x=>{
       if(!x || x.del || !x.cat || !CATS.vnd.includes(x.cat)) return;
       const m = x.pay===BIDV_PAY ? catMerchOf(x.note) : "";
-      bump(words, catWord(m ? String(x.note).slice(0, String(x.note).length - m.length) : x.note), x.cat);
+      const n = String(x.note), mi = m ? n.lastIndexOf(m) : -1;
+      const w = catWord(mi >= 0 ? n.slice(0, mi) : m ? n.slice(0, n.length - m.length) : n);
+      bump(words, w, x.cat); bump(stems, catStem(w), x.cat);
       bump(merch, catMerchNorm(m), x.cat);
     });
   });
-  return {words, merch};
+  return {words, merch, stems};
 }
 const catTop = o=> Object.keys(o).map(c=>({c, n:o[c]})).sort((a,b)=> b.n - a.n);
 /* → {cat, why} или null */
@@ -3093,6 +3110,11 @@ function catGuess(model, comment, merchant){
   if(wo){
     const t = catTop(wo), tot = t.reduce((s,x)=> s + x.n, 0);
     if(tot >= 2 && t[0].n/tot >= 0.8) return {cat:t[0].c, why:"по слову «"+w+"»"};
+  }
+  const st = catStem(w), so = st && model.stems && model.stems.get(st);
+  if(so){
+    const t = catTop(so), tot = t.reduce((s,x)=> s + x.n, 0);
+    if(tot >= 2 && t[0].n/tot >= 0.8) return {cat:t[0].c, why:"по похожему слову «"+st+"…»"};
   }
   const m = catMerchNorm(merchant), mo = m && model.merch.get(m);
   if(mo){
